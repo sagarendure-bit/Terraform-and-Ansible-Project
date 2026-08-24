@@ -1,0 +1,200 @@
+---
+- name: Deploy Todo React Node PostgreSQL application
+  hosts: servers
+  become: yes
+
+  vars:
+    app_dir: /opt/todolist-react-node-postgres
+    repo_url: https://github.com/sagarendure-bit/todolist-react-node-postgres.git
+
+    postgres_container: todo-postgres
+    backend_container: todo-backend
+    frontend_container: todo-frontend
+
+    docker_network: todo-network
+
+    postgres_db: todoapp
+    postgres_user: postgres
+    postgres_password: root1234
+
+  tasks:
+
+    #install services
+
+    - name: Install required packages
+      apt:
+        name:
+          - git
+          - docker.io
+        state: present
+        update_cache: yes
+
+    - name: Install Docker Compose
+      apt:
+        name: docker-compose-v2
+        state: present
+        update_cache: yes
+
+    - name: Ensure Docker service is running
+      service:
+        name: docker
+        state: started
+        enabled: yes
+
+    #app dir 
+
+    - name: Create application directory
+      file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: "0755"
+
+    #clone repo
+
+    - name: Clone Todo application
+      git:
+        repo: "{{ repo_url }}"
+        dest: "{{ app_dir }}"
+        version: main
+        force: yes
+
+    #docker network
+
+    - name: Create Docker network
+      command: docker network create {{ docker_network }}
+      register: network_create
+      failed_when:
+        - network_create.rc != 0
+        - "'already exists' not in network_create.stderr"
+      changed_when:
+        - network_create.rc == 0
+
+    #rm old containers
+
+    - name: Remove old PostgreSQL container
+      command: docker rm -f {{ postgres_container }}
+      failed_when: false
+      changed_when: true
+
+    - name: Remove old backend container
+      command: docker rm -f {{ backend_container }}
+      failed_when: false
+      changed_when: true
+
+    - name: Remove old frontend container
+      command: docker rm -f {{ frontend_container }}
+      failed_when: false
+      changed_when: true
+
+    #start DB
+
+    - name: Start PostgreSQL container
+      command: >
+        docker run -d
+        --name {{ postgres_container }}
+        --network {{ docker_network }}
+        -e POSTGRES_DB={{ postgres_db }}
+        -e POSTGRES_USER={{ postgres_user }}
+        -e POSTGRES_PASSWORD={{ postgres_password }}
+        -v {{ app_dir }}/database:/docker-entrypoint-initdb.d:ro
+        postgres:16-alpine
+
+   #wwait for DB
+
+    - name: Wait for PostgreSQL to start
+      command: >
+        docker exec {{ postgres_container }}
+        pg_isready -U {{ postgres_user }} -d {{ postgres_db }}
+      register: postgres_ready
+      retries: 20
+      delay: 3
+      until: postgres_ready.rc == 0
+
+   #build backend
+
+    - name: Build backend Docker image
+      command:
+        cmd: docker build -t todo-backend:latest ./server
+        chdir: "{{ app_dir }}"
+
+   #start backend
+
+    - name: Start backend container
+      command: >
+        docker run -d
+        --name {{ backend_container }}
+        --network {{ docker_network }}
+        -e PORT=8080
+        -e DB_HOST={{ postgres_container }}
+        -e DB_PORT=5432
+        -e DB_USER={{ postgres_user }}
+        -e DB_PASSWORD={{ postgres_password }}
+        -e DB_NAME={{ postgres_db }}
+        todo-backend:latest
+
+    #wait for backend
+
+    - name: Build frontend Docker image
+      command:
+        cmd: docker build -t todo-frontend:latest ./client
+        chdir: "{{ app_dir }}"
+
+    #start frontend
+
+    - name: Start frontend container
+      command: >
+        docker run -d
+        --name {{ frontend_container }}
+        --network {{ docker_network }}
+        -p 127.0.0.1:8081:80
+        todo-frontend:latest
+
+    #configure nginx reverse proxy
+
+    - name: Configure Nginx reverse proxy
+      copy:
+        dest: /etc/nginx/sites-available/default
+        mode: "0644"
+        content: |
+          server {
+              listen 80 default_server;
+              listen [::]:80 default_server;
+
+              server_name _;
+
+              location / {
+                  proxy_pass http://127.0.0.1:8081;
+
+                  proxy_http_version 1.1;
+
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+              }
+          }
+
+    #test nginx config
+
+    - name: Test Nginx configuration
+      command: nginx -t
+      register: nginx_test
+      changed_when: false
+
+    #restart nginx
+
+    - name: Restart Nginx
+      service:
+        name: nginx
+        state: restarted
+
+    #show running containers
+
+    - name: Show running Todo application containers
+      command: docker ps
+      register: docker_ps
+      changed_when: false
+
+    - name: Display running containers
+      debug:
+        var: docker_ps.stdout

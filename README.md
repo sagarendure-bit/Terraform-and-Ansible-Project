@@ -1,11 +1,30 @@
-to run vscode
-sagar@DESKTOP-FP5CAME:/mnt/c/Users/Sagar/Desktop/anible and terraform$
+Project: Terraform + Ansible Todo App Deployment
 
-once you destroy the terrafrom everthing will go but when u will apply again everthing will come back.
-put tht ip in hosts.ini file and run the ansible.
+Flow:
 
-ANSIBLE_CONFIG=./ansible.cfg ansible-playbook -i inventory/hosts.ini playbooks/site.yml
-ANSIBLE_CONFIG=./ansible.cfg ansible-playbook -i inventory/hosts.ini playbooks/deploy.yml
-ANSIBLE_CONFIG=./ansible.cfg ansible-playbook -i inventory/hosts.ini playbooks/hardening.yml
+Terraform → AWS EC2 → Ansible → Docker → React + Node.js + PostgreSQL → Nginx
 
-visit the new ip.
+Ansible automates:
+
+Install Git & Docker
+Clone GitHub repository
+Create Docker network
+Start PostgreSQL
+Build & start Node.js backend
+Build & start React frontend
+Configure Nginx
+Verify containers
+
+Ports:
+
+80 → Nginx → Public
+8081 → React → Internal only
+8080 → Node.js → Internal only
+5432 → PostgreSQL → Internal only
+
+Deploy command:
+
+ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook \ -i inventory/hosts.ini playbooks/deploy_todolist.yml
+
+Access:
+http://EC2_PUBLIC_IP
